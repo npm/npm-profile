@@ -19,6 +19,10 @@ Tests use the built-in Node.js test runner and strict assertions. Run `npm test`
 to run the suite with 100% line, branch, and function coverage required for library
 code, followed by linting.
 
+Run `npm run test:cover` to run the same coverage checks without the lint lifecycle.
+The custom template-oss content in `scripts/template-oss/` preserves these scripts,
+including Windows-compatible glob quoting and library-only coverage thresholds.
+
 Run `npm run snap` to update snapshots after an intentional behavior change, then
 review the generated snapshot files in `test/` before committing them.
 

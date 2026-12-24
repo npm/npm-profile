@@ -26,6 +26,7 @@
   "scripts": {
     "posttest": "npm run lint",
     "test": "node --test --experimental-test-coverage --test-coverage-include=\"lib/**/*.js\" --test-coverage-lines=100 --test-coverage-functions=100 --test-coverage-branches=100 test/*.js",
+    "test:cover": "npm test --ignore-scripts",
     "snap": "node --test --test-update-snapshots \"test/*.js\"",
     "lint": "npm run eslint",
     "postlint": "template-oss-check",
@@ -40,6 +41,7 @@
     "//@npmcli/template-oss": "This file is partially managed by @npmcli/template-oss. Edits may be overwritten.",
     "version": "5.4.0",
     "publish": true,
-    "testRunner": "node:test"
+    "testRunner": "node:test",
+    "content": "./scripts/template-oss"
   }
 }
