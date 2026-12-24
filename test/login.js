@@ -1,19 +1,15 @@
-const t = require('tap')
+const { test, before, after } = require('node:test')
+const assert = require('node:assert/strict')
+const { once } = require('node:events')
 const profile = require('..')
-const http = require('http')
-const timers = require('timers/promises')
-const PORT = +process.env.PORT || 13445
+const http = require('node:http')
+const timers = require('node:timers/promises')
+const PORT = +process.env.PORT || 0
 
-const reg = 'http://localhost:' + PORT
+let reg
 
 // track requests made so that any change is noticed
 const requests = []
-
-t.beforeEach(async () => {
-  if (this.parent === t) {
-    requests.push(this.name)
-  }
-})
 
 let retryTimer = null
 let retryAgain = 0
@@ -173,32 +169,39 @@ const respond = (s, code, body) => {
   s.end(JSON.stringify(body || {}))
 }
 
-t.test('start server', t => server.listen(PORT, t.end))
+before(async () => {
+  server.listen(PORT)
+  await once(server, 'listening')
+  reg = 'http://localhost:' + server.address().port
+})
 
-t.test('login web', t => {
+after(async () => {
+  await new Promise((resolve, reject) => {
+    server.close(err => err ? reject(err) : resolve())
+  })
+})
+
+test('login web', async () => {
   let calledOpener = false
   const opener = async () => new Promise(resolve => {
     calledOpener = true
     resolve()
   })
 
-  t.resolveMatch(profile.loginWeb(opener, {
+  assert.partialDeepStrictEqual(await profile.loginWeb(opener, {
     registry: reg + '/weblogin/',
   }), { token: 'blerg' })
 
-  return t.test('called opener', t => {
-    t.equal(calledOpener, true)
-    t.end()
-  })
+  assert.equal(calledOpener, true)
 })
 
-t.test('webAuthCheckLogin', async t => {
-  await t.resolveMatch(profile.webAuthCheckLogin(reg + '/weblogin/-/v1/login/blerg', {
+test('webAuthCheckLogin', async () => {
+  assert.partialDeepStrictEqual(await profile.webAuthCheckLogin(reg + '/weblogin/-/v1/login/blerg', {
     registry: reg + '/weblogin/',
   }), { token: 'blerg' })
 })
 
-t.test('login web by default', t => {
+test('login web by default', async () => {
   let calledOpener = false
 
   const opener = () => new Promise(resolve => {
@@ -210,39 +213,33 @@ t.test('login web by default', t => {
     throw new Error('should not do this')
   }
 
-  t.resolveMatch(profile.login(opener, prompter, {
+  assert.partialDeepStrictEqual(await profile.login(opener, prompter, {
     registry: reg + '/weblogin/',
   }), { token: 'blerg' })
 
-  return t.test('called opener', t => {
-    t.equal(calledOpener, true)
-    t.end()
-  })
+  assert.equal(calledOpener, true)
 })
 
-t.test('login couch', t => {
+test('login couch', async t => {
   const registry = reg + '/couchdb/'
   const expect = { token: 'blerg' }
-  t.test('login as new user', t =>
-    t.resolveMatch(profile.loginCouch('user', 'pass', { registry }), expect))
+  await t.test('login as new user', async () =>
+    assert.partialDeepStrictEqual(await profile.loginCouch('user', 'pass', { registry }), expect))
 
-  t.test('login as existing user', t =>
-    t.resolveMatch(profile.loginCouch('exists', 'pass', { registry }), expect))
+  await t.test('login as existing user', async () =>
+    assert.partialDeepStrictEqual(await profile.loginCouch('exists', 'pass', { registry }), expect))
 
   const expectedErr = {
     code: 'E400',
     statusCode: 400,
     method: 'PUT',
-    message: 'There is no user with the username "nemo"',
+    message: 'There is no user with the username "nemo".',
   }
-  t.test('unknown user', t =>
-    profile.loginCouch('nemo', 'pass', { registry })
-      .catch(er => t.match(er, expectedErr)))
-
-  t.end()
+  await t.test('unknown user', () =>
+    assert.rejects(profile.loginCouch('nemo', 'pass', { registry }), expectedErr))
 })
 
-t.test('login fallback to couch', t => {
+test('login fallback to couch', async () => {
   let calledPrompter = false
 
   const opener = () => new Promise(() => {
@@ -260,17 +257,14 @@ t.test('login fallback to couch', t => {
     })
   }
 
-  t.resolveMatch(profile.login(opener, prompter, {
+  assert.partialDeepStrictEqual(await profile.login(opener, prompter, {
     registry: reg + '/couchdb/',
   }), { token: 'blerg' })
 
-  return t.test('called prompter', t => {
-    t.equal(calledPrompter, true)
-    t.end()
-  })
+  assert.equal(calledPrompter, true)
 })
 
-t.test('501s', t => {
+test('501s', async t => {
   const opener = () => {
     throw new Error('poop')
   }
@@ -282,8 +276,6 @@ t.test('501s', t => {
 
   const registry = reg + '/501/'
 
-  t.plan(3)
-
   const expectErr = {
     code: 'E501',
     body: {
@@ -291,26 +283,22 @@ t.test('501s', t => {
     },
   }
 
-  t.test('login', t =>
-    profile.login(opener, prompter, { registry })
-      .catch(er => t.match(er, expectErr)))
+  await t.test('login', () =>
+    assert.rejects(profile.login(opener, prompter, { registry }), expectErr))
 
-  t.test('loginWeb', t =>
-    profile.loginWeb(opener, { registry })
-      .catch(er => t.match(er, expectErr)))
+  await t.test('loginWeb', () =>
+    assert.rejects(profile.loginWeb(opener, { registry }), expectErr))
 
-  t.test('loginCouch', t =>
-    profile.loginCouch('user', 'pass', { registry })
-      .catch(er => t.match(er, expectErr)))
+  await t.test('loginCouch', () =>
+    assert.rejects(profile.loginCouch('user', 'pass', { registry }), expectErr))
 })
 
-t.test('fail at login step', t => {
+test('fail at login step', async () => {
   const registry = reg + '/invalid-login/'
   const opener = () => new Promise(resolve => resolve())
   const prompter = () => {
     throw new Error('should not do this')
   }
-  t.plan(1)
   const expectedErr = {
     statusCode: 200,
     code: 'E200',
@@ -321,17 +309,15 @@ t.test('fail at login step', t => {
     },
     message: 'Invalid response from web login endpoint',
   }
-  profile.login(opener, prompter, { registry })
-    .catch(er => t.match(er, expectedErr))
+  await assert.rejects(profile.login(opener, prompter, { registry }), expectedErr)
 })
 
-t.test('fail at login step by having an invalid url', t => {
+test('fail at login step by having an invalid url', async () => {
   const registry = reg + '/invalid-login-url/'
   const opener = () => new Promise(resolve => resolve())
   const prompter = () => {
     throw new Error('should not do this')
   }
-  t.plan(1)
   const expectedErr = {
     statusCode: 200,
     code: 'E200',
@@ -343,17 +329,15 @@ t.test('fail at login step by having an invalid url', t => {
     },
     message: 'Invalid response from web login endpoint',
   }
-  profile.login(opener, prompter, { registry })
-    .catch(er => t.match(er, expectedErr))
+  await assert.rejects(profile.login(opener, prompter, { registry }), expectedErr)
 })
 
-t.test('fail at the done step', t => {
+test('fail at the done step', async () => {
   const registry = reg + '/invalid-done/'
   const opener = () => new Promise(resolve => resolve())
   const prompter = () => {
     throw new Error('should not do this')
   }
-  t.plan(1)
   const expectedErr = {
     statusCode: 299,
     code: 'E299',
@@ -364,11 +348,10 @@ t.test('fail at the done step', t => {
     },
     message: 'Invalid response from web login endpoint',
   }
-  profile.login(opener, prompter, { registry })
-    .catch(er => t.match(er, expectedErr))
+  await assert.rejects(profile.login(opener, prompter, { registry }), expectedErr)
 })
 
-t.test('notoken response from login endpoint (status 200, bad data)', t => {
+test('notoken response from login endpoint (status 200, bad data)', async t => {
   const registry = reg + '/notoken/'
 
   const opener = () => new Promise(resolve => resolve())
@@ -387,18 +370,14 @@ t.test('notoken response from login endpoint (status 200, bad data)', t => {
     message: 'Invalid response from web login endpoint',
   }
 
-  t.test('loginWeb', t =>
-    profile.loginWeb(opener, { registry })
-      .catch(er => t.match(er, expectedErr)))
+  await t.test('loginWeb', () =>
+    assert.rejects(profile.loginWeb(opener, { registry }), expectedErr))
 
-  t.test('login with fallback', t =>
-    profile.login(opener, prompter, { registry })
-      .catch(er => t.match(er, expectedErr)))
-
-  t.end()
+  await t.test('login with fallback', () =>
+    assert.rejects(profile.login(opener, prompter, { registry }), expectedErr))
 })
 
-t.test('retry-after 202 response', t => {
+test('retry-after 202 response', async t => {
   const registry = reg + '/retry-after/'
 
   const opener = () => new Promise(resolve => resolve())
@@ -408,14 +387,13 @@ t.test('retry-after 202 response', t => {
 
   const expect = { token: 'blerg' }
 
-  t.test('loginWeb', t =>
-    t.resolveMatch(profile.loginWeb(opener, { registry }), expect))
-  t.test('login', t =>
-    t.resolveMatch(profile.login(opener, prompter, { registry }), expect))
-  t.end()
+  await t.test('loginWeb', async () =>
+    assert.partialDeepStrictEqual(await profile.loginWeb(opener, { registry }), expect))
+  await t.test('login', async () =>
+    assert.partialDeepStrictEqual(await profile.login(opener, prompter, { registry }), expect))
 })
 
-t.test('no retry-after 202 response', t => {
+test('no retry-after 202 response', async t => {
   const registry = reg + '/retry-again/'
 
   const opener = () => new Promise(resolve => resolve())
@@ -425,14 +403,13 @@ t.test('no retry-after 202 response', t => {
 
   const expect = { token: 'blerg' }
 
-  t.test('loginWeb', t =>
-    t.resolveMatch(profile.loginWeb(opener, { registry }), expect))
-  t.test('login', t =>
-    t.resolveMatch(profile.login(opener, prompter, { registry }), expect))
-  t.end()
+  await t.test('loginWeb', async () =>
+    assert.partialDeepStrictEqual(await profile.loginWeb(opener, { registry }), expect))
+  await t.test('login', async () =>
+    assert.partialDeepStrictEqual(await profile.login(opener, prompter, { registry }), expect))
 })
 
-t.test('opener error with long 202 response', t => {
+test('opener error with long 202 response', async t => {
   const registry = reg + '/retry-long-time/'
 
   const err = new Error('opener error')
@@ -447,21 +424,16 @@ t.test('opener error with long 202 response', t => {
     throw new Error('should not do this')
   }
 
-  t.test('loginWeb', async t => {
-    await t.rejects(profile.loginWeb(throwOpener, { registry }), err)
-    await t.rejects(profile.loginWeb(abortOpener, { registry }), { name: 'AbortError' })
+  await t.test('loginWeb', async () => {
+    await assert.rejects(profile.loginWeb(throwOpener, { registry }), err)
+    await assert.rejects(profile.loginWeb(abortOpener, { registry }), { name: 'AbortError' })
   })
-  t.test('login', async t => {
-    await t.rejects(profile.login(throwOpener, prompter, { registry }), err)
-    await t.rejects(profile.login(abortOpener, prompter, { registry }), { name: 'AbortError' })
+  await t.test('login', async () => {
+    await assert.rejects(profile.login(throwOpener, prompter, { registry }), err)
+    await assert.rejects(profile.login(abortOpener, prompter, { registry }), { name: 'AbortError' })
   })
-  t.end()
 })
 
-t.test('cleanup', t => {
-  // NOTE: snapshot paths are not platform-independent
-  process.platform !== 'win32' &&
-    t.matchSnapshot(JSON.stringify(requests, 0, 2), 'got expected requests')
-  server.close()
-  t.end()
+test('got expected requests', t => {
+  t.assert.snapshot(requests)
 })

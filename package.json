@@ -21,25 +21,18 @@
   "devDependencies": {
     "@npmcli/eslint-config": "^7.0.0",
     "@npmcli/template-oss": "5.4.0",
-    "nock": "^13.5.6",
-    "tap": "^16.0.1"
+    "nock": "^13.5.6"
   },
   "scripts": {
     "posttest": "npm run lint",
-    "test": "tap",
-    "snap": "tap",
+    "test": "node --test --experimental-test-coverage --test-coverage-include=\"lib/**/*.js\" --test-coverage-lines=100 --test-coverage-functions=100 --test-coverage-branches=100 test/*.js",
+    "test:cover": "npm test --ignore-scripts",
+    "snap": "node --test --test-update-snapshots \"test/*.js\"",
     "lint": "npm run eslint",
     "postlint": "template-oss-check",
     "lintfix": "npm run eslint -- --fix",
     "template-oss-apply": "template-oss-apply --force",
     "eslint": "eslint \"**/*.{js,cjs,ts,mjs,jsx,tsx}\""
-  },
-  "tap": {
-    "check-coverage": true,
-    "nyc-arg": [
-      "--exclude",
-      "tap-snapshots/**"
-    ]
   },
   "engines": {
     "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
@@ -47,6 +40,8 @@
   "templateOSS": {
     "//@npmcli/template-oss": "This file is partially managed by @npmcli/template-oss. Edits may be overwritten.",
     "version": "5.4.0",
-    "publish": true
+    "publish": true,
+    "testRunner": "node:test",
+    "content": "./scripts/template-oss"
   }
 }
