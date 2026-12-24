@@ -1,83 +1,71 @@
-const test = require('tap').test
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
 const tnock = require('./fixtures/tnock.js')
 const profile = require('..')
 
 const registry = 'https://registry.npmjs.org/'
 
-test('get', t => {
+test('get', async t => {
   const srv = tnock(t, registry)
   const getUrl = '/-/npm/v1/user'
   srv.get(getUrl).reply(function () {
     const auth = this.req.headers.authorization
-    t.notOk(auth, 'no authorization info sent')
+    assert.ok(!auth, 'no authorization info sent')
     return [auth ? 200 : 401, '', {}]
   })
-  return profile.get().then(() => {
-    return t.fail('GET w/o auth should fail')
-  }, err => {
-    t.equal(err.code, 'E401', 'auth errors are passed through')
-  }).then(() => {
-    srv.get(getUrl).reply(function () {
-      const auth = this.req.headers.authorization
-      t.same(auth, ['Bearer deadbeef'], 'got auth header')
-      return [auth ? 200 : 401, { auth: 'bearer' }, {}]
-    })
-    return profile.get({ '//registry.npmjs.org/:_authToken': 'deadbeef' })
-  }).then(result => {
-    return t.match(result, { auth: 'bearer' })
-  }).then(() => {
-    srv.get(getUrl).reply(function () {
-      const auth = this.req.headers.authorization
-      t.match(auth[0], /^Basic /, 'got basic auth')
-      const [username, password] = Buffer.from(
-        auth[0].match(/^Basic (.*)$/)[1], 'base64'
-      ).toString('utf8').split(':')
-      t.equal(username, 'abc', 'got username')
-      t.equal(password, '123', 'got password')
-      return [auth ? 200 : 401, { auth: 'basic' }, {}]
-    })
-    return profile.get({
-      '//registry.npmjs.org/:username': 'abc',
-      // Passwords are stored in base64 form and npm-related consumers expect
-      // them in this format. Changing this for npm would be a bigger change.
-      '//registry.npmjs.org/:_password': Buffer.from('123', 'utf8').toString('base64'),
-    })
-  }).then(result => {
-    return t.match(result, { auth: 'basic' })
-  }).then(() => {
-    srv.get(getUrl).reply(function () {
-      const auth = this.req.headers.authorization
-      const otp = this.req.headers['npm-otp']
-      t.same(auth, ['Bearer deadbeef'], 'got auth header')
-      t.same(otp, ['1234'], 'got otp token')
-      return [auth ? 200 : 401, { auth: 'bearer', otp: !!otp }, {}]
-    })
-    return profile.get({
-      otp: '1234',
-      '//registry.npmjs.org/:_authToken': 'deadbeef',
-    })
-  }).then(result => {
-    return t.match(result, { auth: 'bearer', otp: true })
+  await assert.rejects(profile.get(), { code: 'E401' })
+
+  srv.get(getUrl).reply(function () {
+    const auth = this.req.headers.authorization
+    assert.deepEqual(auth, ['Bearer deadbeef'], 'got auth header')
+    return [auth ? 200 : 401, { auth: 'bearer' }, {}]
   })
-  // with otp, with token, with basic
-  // prob should make w/o token 401
+  assert.deepEqual(await profile.get({
+    '//registry.npmjs.org/:_authToken': 'deadbeef',
+  }), { auth: 'bearer' })
+
+  srv.get(getUrl).reply(function () {
+    const auth = this.req.headers.authorization
+    assert.match(auth[0], /^Basic /, 'got basic auth')
+    const [username, password] = Buffer.from(
+      auth[0].match(/^Basic (.*)$/)[1], 'base64'
+    ).toString('utf8').split(':')
+    assert.equal(username, 'abc', 'got username')
+    assert.equal(password, '123', 'got password')
+    return [auth ? 200 : 401, { auth: 'basic' }, {}]
+  })
+  assert.deepEqual(await profile.get({
+    '//registry.npmjs.org/:username': 'abc',
+    // npm-related consumers expect passwords stored in base64 form.
+    '//registry.npmjs.org/:_password': Buffer.from('123', 'utf8').toString('base64'),
+  }), { auth: 'basic' })
+
+  srv.get(getUrl).reply(function () {
+    const auth = this.req.headers.authorization
+    const otp = this.req.headers['npm-otp']
+    assert.deepEqual(auth, ['Bearer deadbeef'], 'got auth header')
+    assert.deepEqual(otp, ['1234'], 'got otp token')
+    return [auth ? 200 : 401, { auth: 'bearer', otp: !!otp }, {}]
+  })
+  assert.deepEqual(await profile.get({
+    otp: '1234',
+    '//registry.npmjs.org/:_authToken': 'deadbeef',
+  }), { auth: 'bearer', otp: true })
 })
 
-test('set', t => {
+test('set', async t => {
   const prof = { user: 'zkat', github: 'zkat' }
   tnock(t, registry).post('/-/npm/v1/user', {
     github: 'zkat',
     email: null,
   }).reply(200, prof)
-  return profile.set({
+  assert.deepEqual(await profile.set({
     github: 'zkat',
     email: '',
-  }).then(json => {
-    return t.same(json, prof, 'got the profile data in return')
-  })
+  }), prof, 'got the profile data in return')
 })
 
-test('listTokens', t => {
+test('listTokens', async t => {
   const tokens = [
     { key: 'sha512-hahaha', token: 'blah' },
     { key: 'sha512-meh', token: 'bleh' },
@@ -87,48 +75,42 @@ test('listTokens', t => {
     total: 2,
     urls: {},
   })
-  return profile.listTokens().then(tok => t.same(tok, tokens))
+  assert.deepEqual(await profile.listTokens(), tokens)
 })
 
-test('loginCouch happy path', t => {
+test('loginCouch happy path', async t => {
   tnock(t, registry)
     .put('/-/user/org.couchdb.user:blerp')
-    .reply(201, {
-      ok: true,
-    })
-  return t.resolveMatch(profile.loginCouch('blerp', 'password'), {
+    .reply(201, { ok: true })
+  assert.deepEqual(await profile.loginCouch('blerp', 'password'), {
     ok: true,
     username: 'blerp',
   })
 })
 
-test('login fallback to couch', t => {
+test('login fallback to couch', async t => {
   tnock(t, registry)
     .put('/-/user/org.couchdb.user:blerp')
-    .reply(201, {
-      ok: true,
-    })
+    .reply(201, { ok: true })
     .post('/-/v1/login')
     .reply(404, { error: 'not found' })
-  const opener = url => t.fail('called opener', { url })
-  const prompter = () => Promise.resolve({
+  const opener = url => assert.fail(`called opener: ${url}`)
+  const prompter = async () => ({
     username: 'blerp',
     password: 'prelb',
     email: 'blerp@blerp.blerp',
   })
-  return t.resolveMatch(profile.login(opener, prompter), {
+  assert.deepEqual(await profile.login(opener, prompter), {
     ok: true,
     username: 'blerp',
   })
 })
 
-test('login fallback to couch when web login fails cancels opener promise', t => {
+test('login fallback to couch when web login fails cancels opener promise', async t => {
   const loginUrl = 'https://www.npmjs.com/login?next=/login/cli/123'
   tnock(t, registry)
     .put('/-/user/org.couchdb.user:blerp')
-    .reply(201, {
-      ok: true,
-    })
+    .reply(201, { ok: true })
     .post('/-/v1/login')
     .reply(200, {
       loginUrl,
@@ -139,31 +121,26 @@ test('login fallback to couch when web login fails cancels opener promise', t =>
 
   let cancelled = false
   const opener = async (url, { signal }) => {
-    t.equal(url, loginUrl)
+    assert.equal(url, loginUrl)
     signal.addEventListener('abort', () => {
       cancelled = true
     })
   }
-
-  const prompter = () => Promise.resolve({
+  const prompter = async () => ({
     username: 'blerp',
     password: 'prelb',
     email: 'blerp@blerp.blerp',
   })
-  return t.resolveMatch(profile.login(opener, prompter), {
+  assert.deepEqual(await profile.login(opener, prompter), {
     ok: true,
     username: 'blerp',
-  }).then(() => {
-    return t.equal(cancelled, true)
   })
+  assert.equal(cancelled, true)
 })
 
-test('web login done-check follows the configured registry origin and port', t => {
-  // The mirror runs on a non-default port to verify host+port are both rewritten.
+test('web login done-check follows the configured registry origin and port', async t => {
   const mirror = 'https://mirror.example.com:8443/'
   const loginUrl = 'https://www.npmjs.com/login?next=/login/cli/123'
-  // The mirror issues the session but returns a doneUrl on the canonical
-  // registry host; the poll must go back to the mirror, not registry.npmjs.org.
   tnock(t, mirror)
     .post('/-/v1/login')
     .reply(200, {
@@ -172,17 +149,15 @@ test('web login done-check follows the configured registry origin and port', t =
     })
     .get('/-/v1/done?sessionId=123')
     .reply(200, { token: 'success' })
-
   const opener = async url => {
-    t.equal(url, loginUrl, 'browser still opens the canonical login url')
+    assert.equal(url, loginUrl, 'browser still opens the canonical login url')
   }
-
-  return t.resolveMatch(profile.loginWeb(opener, { registry: mirror }), {
+  assert.deepEqual(await profile.loginWeb(opener, { registry: mirror }), {
     token: 'success',
   })
 })
 
-test('web login done-check preserves the registry path prefix', t => {
+test('web login done-check preserves the registry path prefix', async t => {
   const proxy = 'https://corp.example.com/npm-proxy/'
   const loginUrl = 'https://www.npmjs.com/login?next=/login/cli/456'
   tnock(t, 'https://corp.example.com')
@@ -193,35 +168,28 @@ test('web login done-check preserves the registry path prefix', t => {
     })
     .get('/npm-proxy/-/v1/done?sessionId=456')
     .reply(200, { token: 'prefixed' })
-
-  const opener = async () => {}
-
-  return t.resolveMatch(profile.loginWeb(opener, { registry: proxy }), {
+  assert.deepEqual(await profile.loginWeb(async () => {}, { registry: proxy }), {
     token: 'prefixed',
   })
 })
 
-test('web login done-check does not double the registry path prefix', t => {
+test('web login done-check does not double the registry path prefix', async t => {
   const proxy = 'https://corp.example.com/npm-proxy/'
   const loginUrl = 'https://www.npmjs.com/login?next=/login/cli/654'
   tnock(t, 'https://corp.example.com')
     .post('/npm-proxy/-/v1/login')
     .reply(200, {
       loginUrl,
-      // doneUrl already carries the proxy path prefix, just on the canonical host.
       doneUrl: 'https://registry.npmjs.org/npm-proxy/-/v1/done?sessionId=654',
     })
     .get('/npm-proxy/-/v1/done?sessionId=654')
     .reply(200, { token: 'not-doubled' })
-
-  const opener = async () => {}
-
-  return t.resolveMatch(profile.loginWeb(opener, { registry: proxy }), {
+  assert.deepEqual(await profile.loginWeb(async () => {}, { registry: proxy }), {
     token: 'not-doubled',
   })
 })
 
-test('web login through a mirror succeeds without falling back to couch', t => {
+test('web login through a mirror succeeds without falling back to couch', async t => {
   const mirror = 'https://mirror.example.com/'
   const loginUrl = 'https://www.npmjs.com/login?next=/login/cli/789'
   tnock(t, mirror)
@@ -232,18 +200,13 @@ test('web login through a mirror succeeds without falling back to couch', t => {
     })
     .get('/-/v1/done?sessionId=789')
     .reply(200, { token: 'success' })
-
-  const opener = async () => {}
-  const prompter = () => t.fail('should not fall back to couch prompter')
-
-  return t.resolveMatch(profile.login(opener, prompter, { registry: mirror }), {
+  const prompter = () => assert.fail('should not fall back to couch prompter')
+  assert.deepEqual(await profile.login(async () => {}, prompter, { registry: mirror }), {
     token: 'success',
   })
 })
 
-test('web login leaves a non-canonical done host untouched', t => {
-  // A registry that intentionally serves the done endpoint on a separate host
-  // must be honored, not rewritten to the configured registry origin.
+test('web login leaves a non-canonical done host untouched', async t => {
   const mirror = 'https://mirror.example.com/'
   const loginUrl = 'https://www.npmjs.com/login?next=/login/cli/abc'
   tnock(t, mirror)
@@ -255,10 +218,7 @@ test('web login leaves a non-canonical done host untouched', t => {
   tnock(t, 'https://auth.example.com')
     .get('/-/v1/done?sessionId=abc')
     .reply(200, { token: 'custom-host' })
-
-  const opener = async () => {}
-
-  return t.resolveMatch(profile.loginWeb(opener, { registry: mirror }), {
+  assert.deepEqual(await profile.loginWeb(async () => {}, { registry: mirror }), {
     token: 'custom-host',
   })
 })
@@ -267,13 +227,13 @@ test('loginWeb fail, just testing default opts setting', t => {
   tnock(t, registry)
     .post('/-/v1/login')
     .reply(404, { error: 'not found' })
-  const opener = url => t.fail('called opener', { url })
-  return t.rejects(profile.loginWeb(opener), {
+  const opener = url => assert.fail(`called opener: ${url}`)
+  return assert.rejects(profile.loginWeb(opener), {
     message: 'Web login not supported',
   })
 })
 
-test('listTokens multipage', t => {
+test('listTokens multipage', async t => {
   const tokens1 = [
     { key: 'sha512-hahaha', token: 'blah' },
     { key: 'sha512-meh', token: 'bleh' },
@@ -282,61 +242,50 @@ test('listTokens multipage', t => {
     { key: 'sha512-ugh', token: 'blih' },
     { key: 'sha512-ohno', token: 'bloh' },
   ]
-  const tokens3 = [
-    { key: 'sha512-stahp', token: 'bluh' },
-  ]
+  const tokens3 = [{ key: 'sha512-stahp', token: 'bluh' }]
   const srv = tnock(t, registry)
   srv.get('/-/npm/v1/tokens').reply(200, {
     objects: tokens1,
     total: 2,
-    urls: {
-      next: '/idk/some/other/one',
-    },
+    urls: { next: '/idk/some/other/one' },
   })
   srv.get('/idk/some/other/one').reply(200, {
     objects: tokens2,
     total: 2,
-    urls: {
-      next: '/-/npm/last/one-i-swear',
-    },
+    urls: { next: '/-/npm/last/one-i-swear' },
   })
   srv.get('/-/npm/last/one-i-swear').reply(200, {
     objects: tokens3,
     total: 1,
     urls: {},
   })
-  return profile.listTokens().then(tok => {
-    return t.same(
-      tok,
-      tokens1.concat(tokens2).concat(tokens3),
-      'supports multi-URL token requests and concats them'
-    )
-  })
+  assert.deepEqual(
+    await profile.listTokens(),
+    tokens1.concat(tokens2, tokens3),
+    'supports multi-URL token requests and concats them'
+  )
 })
 
-test('removeToken', t => {
+test('removeToken', async t => {
   tnock(t, registry).delete('/-/npm/v1/tokens/token/deadbeef').reply(200)
-  return profile.removeToken('deadbeef').then(ret => {
-    return t.equal(ret, null, 'null return value on success')
-  })
+  assert.equal(await profile.removeToken('deadbeef'), null, 'null return value on success')
 })
 
-test('createToken', t => {
+test('createToken', async t => {
   const base = {
     password: 'secretPassw0rd!',
     readonly: true,
     cidr_whitelist: ['8.8.8.8/32', '127.0.0.1', '192.168.1.1'],
   }
-  const obj = Object.assign({
+  const obj = {
     token: 'deadbeef',
     key: 'sha512-badc0ffee',
-    created: (new Date()).toString(),
-  })
-  delete obj.password
+    created: new Date().toString(),
+  }
   tnock(t, registry).post('/-/npm/v1/tokens', base).reply(200, obj)
-  return profile.createToken(
+  assert.deepEqual(await profile.createToken(
     base.password,
     base.readonly,
     base.cidr_whitelist
-  ).then(ret => t.same(ret, obj, 'got the right return value'))
+  ), obj, 'got the right return value')
 })
